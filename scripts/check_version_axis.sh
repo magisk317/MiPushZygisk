@@ -14,15 +14,31 @@
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-ROOT_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
+ROOT_DIR="${1:-$(cd "$SCRIPT_DIR/.." && pwd)}"
 CARGO_TOML="$ROOT_DIR/module/Cargo.toml"
+CARGO_LOCK="$ROOT_DIR/module/Cargo.lock"
 MODULE_PROP="$ROOT_DIR/magisk/module.prop"
 
 read_prop_value() {
     sed -nE "s/^$1=(.*)/\1/p" "$MODULE_PROP" | head -n1
 }
 
+read_lock_package_version() {
+    awk '
+        /^\[\[package\]\]$/ { in_package = 1; package_name = ""; next }
+        in_package && /^name = / { package_name = $0; next }
+        in_package && /^version = / && package_name == "name = \"mipush_zygisk\"" {
+            value = $0
+            sub(/^version = \"/, "", value)
+            sub(/\"$/, "", value)
+            print value
+            exit
+        }
+    ' "$CARGO_LOCK"
+}
+
 cargo_version="$(sed -nE 's/^version[[:space:]]*=[[:space:]]*"([^"]+)"/\1/p' "$CARGO_TOML" | head -n1)"
+lock_version="$(read_lock_package_version)"
 module_version="$(read_prop_value version)"
 module_version_name="${module_version#v}"
 module_code="$(read_prop_value versionCode)"
@@ -31,6 +47,16 @@ fail=0
 
 if [[ -z "$cargo_version" ]]; then
     echo "FAIL: module/Cargo.toml has no version" >&2
+    fail=1
+fi
+if [[ ! -f "$CARGO_LOCK" ]]; then
+    echo "FAIL: module/Cargo.lock is missing" >&2
+    fail=1
+elif [[ -z "$lock_version" ]]; then
+    echo "FAIL: module/Cargo.lock has no mipush_zygisk package version" >&2
+    fail=1
+elif [[ "$lock_version" != "$cargo_version" ]]; then
+    echo "FAIL: Cargo.lock mipush_zygisk version '$lock_version' does not match Cargo.toml '$cargo_version'" >&2
     fail=1
 fi
 if [[ -z "$module_version_name" ]]; then

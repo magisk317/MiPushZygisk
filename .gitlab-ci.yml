@@ -118,6 +118,7 @@ check:zygisk:
         rustup component add rustfmt
       fi
       ./scripts/test_mipushctl.sh
+      ./scripts/test_version_axis.sh
       cd module
       cargo fmt --check
       cargo test --locked

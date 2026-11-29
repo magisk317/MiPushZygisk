@@ -68,6 +68,8 @@ validate_abis() {
 
 validate_abis "${BUILD_ABIS[@]}"
 
+bash "$PROJECT_ROOT/scripts/check_version_axis.sh" "$PROJECT_ROOT"
+
 configure_linkers() {
     local ndk_home="$1"
     local host_os host_arch host_tag toolchain linker
