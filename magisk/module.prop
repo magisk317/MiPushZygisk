@@ -7,5 +7,10 @@ version=v1.1.6
 # Enforced by scripts/check_version_axis.sh (this repo) and by the framework-side
 # scripts/check_zygisk_version_sync.sh, which no longer skips the comparison.
 versionCode=25
+# Module update channel: KernelSU and Magisk fetch this JSON when the module
+# list opens and offer an update when its versionCode is higher than the
+# installed one. The Zygisk zips ship inside the MiPushFramework release, so
+# the framework tag pipeline publishes this manifest next to them.
+updateJson=https://gitlab.com/magisk3171/MiPushFramework/-/releases/permalink/latest/downloads/mipush/mipush-zygisk-update.json
 author=magisk317
 description=MiPush spoofing and slim module framework hiding

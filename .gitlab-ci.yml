@@ -119,6 +119,7 @@ check:zygisk:
       fi
       ./scripts/test_mipushctl.sh
       ./scripts/test_version_axis.sh
+      ./scripts/check_update_channel.sh
       cd module
       cargo fmt --check
       cargo test --locked

@@ -250,6 +250,14 @@ package_abi() {
         "$stage_dir/module.prop" > "$stage_dir/module.prop.tmp"
     mv "$stage_dir/module.prop.tmp" "$stage_dir/module.prop"
 
+    # The update channel lives in module.prop. If the rewrite above ever drops
+    # it, the installed module silently stops seeing releases, so fail the
+    # build instead of shipping an unupdatable zip.
+    if ! grep -q '^updateJson=https://' "$stage_dir/module.prop"; then
+        echo "Packaged module.prop lost its updateJson channel." >&2
+        exit 1
+    fi
+
     if [[ "$is_universal" == "false" ]]; then
         find "$stage_dir/zygisk" -mindepth 1 -maxdepth 1 -type f ! -name "${abi}.so" -delete
     fi
