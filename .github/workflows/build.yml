@@ -31,6 +31,9 @@ jobs:
       - name: Test CLI
         run: ./scripts/test_mipushctl.sh
 
+      - name: Test APatch installer path
+        run: ./scripts/test_apatch_customize.sh
+
       - name: Build module
         env:
           ANDROID_NDK_HOME: ${{ steps.setup-ndk.outputs.ndk-path }}

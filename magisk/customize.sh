@@ -1,6 +1,7 @@
-# KernelSU sources this file after extracting the module and provides KSU=true.
-# Magisk uses the dedicated installer loaded by update-binary. KernelSU needs an
-# active metamodule before a system replacement can be requested.
+# KernelSU and APatch source this file after extracting the module. Both expose
+# the standard module REPLACE contract, but only KernelSU and APatch have
+# platform-specific metamodule requirements. Magisk uses the dedicated
+# installer loaded by update-binary.
 
 CONFIG_DIR=/data/adb/mipush_zygisk
 CONFIG_FILE=$CONFIG_DIR/app.conf
@@ -39,6 +40,7 @@ else
   mipushcut_should_enable_with_state() { return 1; }
   mipushcut_save_state() { return 1; }
   mipushcut_has_kernelsu_metamodule() { return 1; }
+  mipushcut_has_apatch_metamodule() { return 1; }
   mipushcut_has_replace_marker() { return 1; }
   mipushcut_cleanup_nested_product() { return 0; }
   mipushcut_mark_image_replace() { return 2; }
@@ -54,14 +56,24 @@ MODE=$MIPUSH_SELECTED_MODE
 MIPUSHCUT_WANTED=false
 case "$MODE" in cut|both) MIPUSHCUT_WANTED=true ;; esac
 
-if [ "${KSU:-false}" = "true" ]; then
-  if [ "$MIPUSHCUT_WANTED" = true ] && ! mipushcut_has_kernelsu_metamodule; then
-    abort "! MiPushCut 需要已激活的 KernelSU 变形模块 / MiPushCut requires an active KernelSU metamodule. Install meta-overlayfs first, reboot and retry."
-  fi
+IS_KSU=false
+IS_APATCH=false
+[ "${KSU:-false}" = "true" ] && IS_KSU=true
+[ "${APATCH:-false}" = "true" ] && IS_APATCH=true
 
+if [ "$IS_KSU" = true ] || [ "$IS_APATCH" = true ]; then
   if [ "$MIPUSHCUT_WANTED" = true ]; then
-    mipushcut_cleanup_nested_product || \
-      ui_print "- Warning: could not clean legacy nested product content"
+    if [ "$IS_KSU" = true ] && ! mipushcut_has_kernelsu_metamodule; then
+      abort "! MiPushCut 需要已激活的 KernelSU 变形模块 / MiPushCut requires an active KernelSU metamodule. Install meta-overlayfs first, reboot and retry."
+    fi
+    if [ "$IS_APATCH" = true ] && ! mipushcut_has_apatch_metamodule; then
+      abort "! MiPushCut 需要已激活的 APatch 变形模块 / MiPushCut requires an active APatch metamodule. Install one metamodule, reboot and retry."
+    fi
+
+    if [ "$IS_KSU" = true ]; then
+      mipushcut_cleanup_nested_product || \
+        ui_print "- Warning: could not clean legacy nested product content"
+    fi
 
     for previous_module_path in \
       "/data/adb/modules/mipush_zygisk" \
@@ -98,15 +110,18 @@ if [ "${KSU:-false}" = "true" ]; then
 
   if [ "$MIPUSHCUT_WANTED" = true ]; then
     # KernelSU normalizes system/product to product after processing REPLACE.
-    # Declare the pre-normalization path to avoid product/product nesting.
+    # APatch consumes the same /system path and applies its OverlayFS marker
+    # after customize.sh returns.
     REPLACE="$MIPUSHCUT_REPLACE_TARGET"
-    rm -f "$MODPATH/system/product/app/split-XiaomiServiceFrameworkCN/.replace" \
-      "$MODPATH/product/app/split-XiaomiServiceFrameworkCN/.replace"
-    mipushcut_mark_image_replace && mipushcut_mark_status=0 || mipushcut_mark_status=$?
-    if [ "$mipushcut_mark_status" -eq 2 ]; then
-      ui_print "- Slim module: in-place metamodule detected; REPLACE marker is applied by the metamodule installer"
-    elif [ "$mipushcut_mark_status" -ne 0 ]; then
-      abort "! MiPushCut could not mark the meta-overlayfs image replacement target"
+    if [ "$IS_KSU" = true ]; then
+      rm -f "$MODPATH/system/product/app/split-XiaomiServiceFrameworkCN/.replace" \
+        "$MODPATH/product/app/split-XiaomiServiceFrameworkCN/.replace"
+      mipushcut_mark_image_replace && mipushcut_mark_status=0 || mipushcut_mark_status=$?
+      if [ "$mipushcut_mark_status" -eq 2 ]; then
+        ui_print "- Slim module: in-place metamodule detected; REPLACE marker is applied by the metamodule installer"
+      elif [ "$mipushcut_mark_status" -ne 0 ]; then
+        abort "! MiPushCut could not mark the meta-overlayfs image replacement target"
+      fi
     fi
     mipushcut_save_state "$MIPUSHCUT_STATE_FILE" enabled || \
       ui_print "- Warning: could not persist slim module enabled state"

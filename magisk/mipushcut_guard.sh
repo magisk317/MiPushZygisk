@@ -44,6 +44,26 @@ mipushcut_has_kernelsu_metamodule() {
   [ -e "$mipushcut_metamodule_path" ] || [ -L "$mipushcut_metamodule_path" ]
 }
 
+# APatch exposes the active metamodule through /data/adb/metamodule. Older
+# installations can lack the compatibility symlink while still marking the
+# module itself with metamodule=1, so accept either representation.
+mipushcut_has_apatch_metamodule() {
+  mipushcut_metamodule_path="${1:-/data/adb/metamodule}"
+
+  if [ -e "$mipushcut_metamodule_path" ] || [ -L "$mipushcut_metamodule_path" ]; then
+    return 0
+  fi
+
+  for mipushcut_module_prop in \
+    /data/adb/modules/*/module.prop \
+    /data/adb/modules_update/*/module.prop; do
+    [ -f "$mipushcut_module_prop" ] || continue
+    grep -E -i -q '^[[:space:]]*metamodule[[:space:]]*=[[:space:]]*(1|true)[[:space:]]*$' \
+      "$mipushcut_module_prop" && return 0
+  done
+  return 1
+}
+
 mipushcut_cleanup_nested_product() {
   mipushcut_content_root="${1:-/data/adb/metamodule/mnt/mipush_zygisk}"
   mipushcut_nested_product="$mipushcut_content_root/product/product"
