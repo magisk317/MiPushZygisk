@@ -41,6 +41,7 @@ else
   mipushcut_save_state() { return 1; }
   mipushcut_has_kernelsu_metamodule() { return 1; }
   mipushcut_has_apatch_metamodule() { return 1; }
+  mipushcut_has_apatch_mount_backend() { return 1; }
   mipushcut_has_replace_marker() { return 1; }
   mipushcut_cleanup_nested_product() { return 0; }
   mipushcut_mark_image_replace() { return 2; }
@@ -66,8 +67,8 @@ if [ "$IS_KSU" = true ] || [ "$IS_APATCH" = true ]; then
     if [ "$IS_KSU" = true ] && ! mipushcut_has_kernelsu_metamodule; then
       abort "! MiPushCut 需要已激活的 KernelSU 变形模块 / MiPushCut requires an active KernelSU metamodule. Install meta-overlayfs first, reboot and retry."
     fi
-    if [ "$IS_APATCH" = true ] && ! mipushcut_has_apatch_metamodule; then
-      abort "! MiPushCut 需要已激活的 APatch 变形模块 / MiPushCut requires an active APatch metamodule. Install one metamodule, reboot and retry."
+    if [ "$IS_APATCH" = true ] && ! mipushcut_has_apatch_mount_backend; then
+      abort "! MiPushCut 需要可用的 APatch/FolkPatch 挂载后端 / MiPushCut requires an active APatch/FolkPatch mount backend. Enable FolkPatch builtin/auto mount or install a metamodule, then retry."
     fi
 
     if [ "$IS_KSU" = true ]; then

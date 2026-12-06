@@ -39,10 +39,11 @@ When installed alongside MiPushFramework:
   does not disable an already active replacement
 - The first update from a pre-state release migrates the decision from its
   existing module `.replace` marker before the old module directory is replaced
-- On KernelSU and APatch, an active metamodule is required for MiPushCut. If
-  stock XMSF is detected without one, installation stops with instructions to
-  install one compatible metamodule and retry. APatch applies the declared
-  `REPLACE` target through its OverlayFS installer after `customize.sh` returns.
+- On KernelSU, an active metamodule is required for MiPushCut. On APatch-derived
+  managers, either an active metamodule or a manager mount backend is required.
+  FolkPatch `builtin` and `auto` mount modes satisfy this backend contract;
+  `off` does not. The manager applies the declared `REPLACE` target after
+  `customize.sh` returns.
 
 ### Install modes
 
@@ -145,8 +146,10 @@ MIPUSH_ZYGISK_SKIP_BUILD=true MIPUSH_ZYGISK_PACKAGE_UNIVERSAL=true ./build.sh
 If MiPushCut was enabled, install the MiPushFramework APK after reboot so the
 normal `/data/app` package becomes the visible `com.xiaomi.xmsf` implementation.
 On systems without the stock XMSF path, the module keeps Zygisk support enabled
-but skips the system replacement. KernelSU and APatch require a compatible
-metamodule for MiPushCut; install it separately before selecting cut or both.
+but skips the system replacement. KernelSU requires a compatible metamodule for
+MiPushCut. APatch-derived managers need either a compatible metamodule or an
+active manager mount backend; on FolkPatch, use Folk Mount `builtin` or `auto`
+before selecting cut or both.
 
 Installing the module zip only proves that the APM was accepted. Native spoofing
 is effective only after the independent Zygisk provider reports enabled and a

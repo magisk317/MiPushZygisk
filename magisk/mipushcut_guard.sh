@@ -64,6 +64,25 @@ mipushcut_has_apatch_metamodule() {
   return 1
 }
 
+# APatch-derived managers can provide the REPLACE contract through their own
+# mount engine. FolkPatch records that choice before installation; builtin and
+# auto (without a metamodule) are valid backends, while off and an unavailable
+# metamodule are not. A plain APatch install has no folk_mount_mode file and
+# therefore still requires a real metamodule.
+mipushcut_has_apatch_mount_backend() {
+  mipushcut_metamodule_path="${1:-/data/adb/metamodule}"
+  mipushcut_folk_mount_mode_file="${2:-/data/adb/ap/folk_mount_mode}"
+
+  mipushcut_has_apatch_metamodule "$mipushcut_metamodule_path" && return 0
+  [ -r "$mipushcut_folk_mount_mode_file" ] || return 1
+
+  mipushcut_folk_mount_mode=$(tr -d '[:space:]' < "$mipushcut_folk_mount_mode_file" 2>/dev/null)
+  case "$mipushcut_folk_mount_mode" in
+    builtin|auto) return 0 ;;
+    *) return 1 ;;
+  esac
+}
+
 mipushcut_cleanup_nested_product() {
   mipushcut_content_root="${1:-/data/adb/metamodule/mnt/mipush_zygisk}"
   mipushcut_nested_product="$mipushcut_content_root/product/product"
