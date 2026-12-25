@@ -160,13 +160,6 @@ build_target() {
 if [[ "$SKIP_BUILD" != "true" ]]; then
     NDK_HOME="$(find_ndk_home)"
     configure_linkers "$NDK_HOME"
-    # Strip TLS destructors so an unloaded module leaves no dangling pthread_key
-    # entries behind (see module/src/lib.rs). Appended after configure_linkers so
-    # it applies to every host path, including the ones that set RUSTFLAGS.
-    for triple in AARCH64_LINUX_ANDROID ARMV7_LINUX_ANDROIDEABI I686_LINUX_ANDROID X86_64_LINUX_ANDROID; do
-        var="CARGO_TARGET_${triple}_RUSTFLAGS"
-        export "$var=${!var:+${!var} }-C link-arg=-Wl,--wrap=pthread_key_create"
-    done
     rm -rf "$PROJECT_ROOT/magisk/zygisk"
     mkdir -p "$PROJECT_ROOT/magisk/zygisk"
     pushd "$PROJECT_ROOT/module" >/dev/null
