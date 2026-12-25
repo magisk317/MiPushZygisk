@@ -1,5 +1,5 @@
 use android_logger::Config;
-use jni::{Env, EnvUnowned};
+use jni::EnvUnowned;
 use log::{debug, error, info, LevelFilter};
 use std::os::unix::net::UnixStream;
 use zygisk_api::{
@@ -26,15 +26,21 @@ impl ZygiskModule for MiPushZygiskModule {
         mut env: EnvUnowned<'a>,
         args: &'a mut <V4 as ZygiskRaw<'_>>::AppSpecializeArgs,
     ) {
+        // Until this process is confirmed as a hook target the module may be
+        // unloaded below, so nothing may leave a TLS destructor pointing into it.
+        tls::strip_destructors();
+
         android_logger::init_once(
             Config::default()
                 .with_max_level(LevelFilter::Debug)
                 .with_tag("MiPushZygisk"),
         );
 
+        // Read through the raw JNIEnv: jni's AttachGuard touches thread_local!
+        // state (see `tls`).
         let raw_env = env.as_raw();
-        let process_name = jstring_to_string(&mut env, args.nice_name);
-        let app_data_dir = jstring_to_string(&mut env, args.app_data_dir);
+        let process_name = jstring_to_string_raw(raw_env, args.nice_name);
+        let app_data_dir = jstring_to_string_raw(raw_env, args.app_data_dir);
         if process_name.is_empty() || app_data_dir.is_empty() {
             api.set_option(ZygiskOption::DlCloseModuleLibrary);
             return;
@@ -43,53 +49,23 @@ impl ZygiskModule for MiPushZygiskModule {
         let package_name = parse_package_name(&app_data_dir);
         debug!("pre_app_specialize pkg={package_name} process={process_name}");
 
-        unsafe { EnvUnowned::from_raw(raw_env) }
-            .with_env_no_catch(|env| {
-                pre_specialize(api, env, package_name, &process_name);
-                Ok::<_, jni::errors::Error>(())
-            })
-            .into_outcome();
-    }
+        let runtime_config = if package_name == XMSF_PACKAGE_NAME {
+            None
+        } else {
+            query_runtime_config(&mut api, package_name, &process_name)
+        };
+        let should_hook = package_name == XMSF_PACKAGE_NAME
+            || runtime_config
+                .as_ref()
+                .is_some_and(|config| config.should_hook);
 
-    fn pre_server_specialize<'a>(
-        &self,
-        mut api: ZygiskApi<'a, V4>,
-        _env: EnvUnowned<'a>,
-        _args: &'a mut <V4 as ZygiskRaw<'_>>::ServerSpecializeArgs,
-    ) {
-        api.set_option(ZygiskOption::DlCloseModuleLibrary);
-    }
-}
+        if !should_hook {
+            api.set_option(ZygiskOption::DlCloseModuleLibrary);
+            return;
+        }
 
-fn jstring_to_string(env: &mut EnvUnowned<'_>, jstr: &jni::objects::JString<'_>) -> String {
-    env.with_env_no_catch(|env| Ok::<_, jni::errors::Error>(jstr.mutf8_chars(env)?.to_string()))
-        .resolve::<jni::errors::LogErrorAndDefault>()
-}
-
-fn parse_package_name(app_data_dir: &str) -> &str {
-    app_data_dir
-        .rsplit('/')
-        .find(|part| !part.is_empty())
-        .unwrap_or("")
-}
-
-fn pre_specialize(
-    mut api: ZygiskApi<'_, V4>,
-    env: &mut Env<'_>,
-    package_name: &str,
-    process_name: &str,
-) {
-    let runtime_config = if package_name == XMSF_PACKAGE_NAME {
-        None
-    } else {
-        query_runtime_config(&mut api, package_name, process_name)
-    };
-    let should_hook = package_name == XMSF_PACKAGE_NAME
-        || runtime_config
-            .as_ref()
-            .is_some_and(|config| config.should_hook);
-
-    if should_hook {
+        // Staying resident: jni's TLS destructors are valid and useful from here on.
+        tls::keep_destructors();
         info!("spoof Xiaomi props for pkg={package_name} process={process_name}");
 
         let profile = runtime_config
@@ -101,23 +77,66 @@ fn pre_specialize(
             .as_ref()
             .and_then(|config| std::str::from_utf8(&config.device_config).ok());
         let props = config::get_properties_for_package(package_name, profile, device_config);
+        let observe = runtime_config
+            .as_ref()
+            .is_some_and(|config| config.observe);
 
-        if !props.build_properties.is_empty() || !props.build_version_properties.is_empty() {
-            hook::hook_build(env, props.build_properties, props.build_version_properties);
-        }
+        env.with_env_no_catch(|env| {
+            if !props.build_properties.is_empty() || !props.build_version_properties.is_empty() {
+                hook::hook_build(env, props.build_properties, props.build_version_properties);
+            }
 
-        if !props.system_properties.is_empty() {
-            let unowned = unsafe { EnvUnowned::from_raw(env.get_raw()) };
-            hook::hook_system_properties(
-                &mut api,
-                unowned,
-                props.system_properties,
-                runtime_config.as_ref().is_some_and(|config| config.observe),
-            );
-        }
-    } else {
+            if !props.system_properties.is_empty() {
+                let unowned = unsafe { EnvUnowned::from_raw(env.get_raw()) };
+                hook::hook_system_properties(
+                    &mut api,
+                    unowned,
+                    props.system_properties,
+                    observe,
+                );
+            }
+            Ok::<_, jni::errors::Error>(())
+        })
+        .into_outcome();
+    }
+
+    fn pre_server_specialize<'a>(
+        &self,
+        mut api: ZygiskApi<'a, V4>,
+        _env: EnvUnowned<'a>,
+        _args: &'a mut <V4 as ZygiskRaw<'_>>::ServerSpecializeArgs,
+    ) {
+        tls::strip_destructors();
         api.set_option(ZygiskOption::DlCloseModuleLibrary);
     }
+}
+
+/// Read a Java String through the raw JNIEnv without `jni`'s `AttachGuard`.
+/// Process and package names are ASCII, so modified UTF-8 needs no decoding.
+fn jstring_to_string_raw(env: *mut jni::sys::JNIEnv, jstr: &jni::objects::JString<'_>) -> String {
+    if jstr.as_raw().is_null() {
+        return String::new();
+    }
+    // SAFETY: `env` is the loader-provided JNIEnv for the current thread and
+    // `jstr` is a live local reference for the duration of the call.
+    unsafe {
+        let table = &**env;
+        let mut is_copy = jni::sys::JNI_FALSE;
+        let ptr = (table.v1_1.GetStringUTFChars)(env, jstr.as_raw(), &mut is_copy);
+        if ptr.is_null() {
+            return String::new();
+        }
+        let value = std::ffi::CStr::from_ptr(ptr).to_string_lossy().into_owned();
+        (table.v1_1.ReleaseStringUTFChars)(env, jstr.as_raw(), ptr);
+        value
+    }
+}
+
+fn parse_package_name(app_data_dir: &str) -> &str {
+    app_data_dir
+        .rsplit('/')
+        .find(|part| !part.is_empty())
+        .unwrap_or("")
 }
 
 fn query_runtime_config(
@@ -165,30 +184,59 @@ fn send_query(
     })
 }
 
+/// Rust on Android backs `thread_local!` with pthread keys and, for every one
+/// of them, registers a destructor that lives inside this .so (`jni` alone
+/// touches two per `AttachGuard`). Once the loader `dlclose`s the module those
+/// destructors dangle: root detectors report them as Zygisk residue, and bionic
+/// would jump into unmapped memory on `pthread_exit`. `build.rs` routes every
+/// `pthread_key_create` in this image through `__wrap_pthread_key_create`, which
+/// drops the destructor while the module may still be unloaded. Once a hook
+/// target is confirmed the module stays resident and `keep_destructors` restores
+/// the normal behaviour, so TLS values on app threads are freed at thread exit.
+#[cfg(target_os = "android")]
+mod tls {
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    use libc::{c_int, c_void, pthread_key_t};
+
+    // The companion process never unloads the module, so it keeps destructors.
+    static STRIP_DESTRUCTORS: AtomicBool = AtomicBool::new(false);
+
+    pub fn strip_destructors() {
+        STRIP_DESTRUCTORS.store(true, Ordering::Relaxed);
+    }
+
+    pub fn keep_destructors() {
+        STRIP_DESTRUCTORS.store(false, Ordering::Relaxed);
+    }
+
+    extern "C" {
+        fn __real_pthread_key_create(
+            key: *mut pthread_key_t,
+            destructor: Option<unsafe extern "C" fn(*mut c_void)>,
+        ) -> c_int;
+    }
+
+    #[unsafe(no_mangle)]
+    unsafe extern "C" fn __wrap_pthread_key_create(
+        key: *mut pthread_key_t,
+        destructor: Option<unsafe extern "C" fn(*mut c_void)>,
+    ) -> c_int {
+        let destructor = if STRIP_DESTRUCTORS.load(Ordering::Relaxed) {
+            None
+        } else {
+            destructor
+        };
+        unsafe { __real_pthread_key_create(key, destructor) }
+    }
+}
+
+#[cfg(not(target_os = "android"))]
+mod tls {
+    pub fn strip_destructors() {}
+
+    pub fn keep_destructors() {}
+}
+
 register_module!(MiPushZygiskModule);
 register_companion!(server::companion_handler);
-
-// Rust on Android stores `thread_local!` values in pthread keys, and every
-// static whose type needs `Drop` registers a destructor that lives inside this
-// .so. The loader `dlclose`s the module after specialization
-// (`DlCloseModuleLibrary`), which leaves those destructors pointing at unmapped
-// memory — a standard Zygisk detection heuristic. None of them matter here: the
-// only thread that runs this code is the pre-specialize main thread, which never
-// exits through pthread_exit, and `jni` never attaches a thread because we borrow
-// the loader's JNIEnv. Strip the destructor at the source instead; build.sh and
-// .cargo/config.toml route every `pthread_key_create` in this image through the
-// wrapper with `-Wl,--wrap=pthread_key_create`.
-extern "C" {
-    fn __real_pthread_key_create(
-        key: *mut libc::pthread_key_t,
-        destructor: Option<unsafe extern "C" fn(*mut libc::c_void)>,
-    ) -> libc::c_int;
-}
-
-#[unsafe(no_mangle)]
-unsafe extern "C" fn __wrap_pthread_key_create(
-    key: *mut libc::pthread_key_t,
-    _destructor: Option<unsafe extern "C" fn(*mut libc::c_void)>,
-) -> libc::c_int {
-    unsafe { __real_pthread_key_create(key, None) }
-}
