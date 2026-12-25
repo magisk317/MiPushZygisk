@@ -167,3 +167,28 @@ fn send_query(
 
 register_module!(MiPushZygiskModule);
 register_companion!(server::companion_handler);
+
+// Rust on Android stores `thread_local!` values in pthread keys, and every
+// static whose type needs `Drop` registers a destructor that lives inside this
+// .so. The loader `dlclose`s the module after specialization
+// (`DlCloseModuleLibrary`), which leaves those destructors pointing at unmapped
+// memory — a standard Zygisk detection heuristic. None of them matter here: the
+// only thread that runs this code is the pre-specialize main thread, which never
+// exits through pthread_exit, and `jni` never attaches a thread because we borrow
+// the loader's JNIEnv. Strip the destructor at the source instead; build.sh and
+// .cargo/config.toml route every `pthread_key_create` in this image through the
+// wrapper with `-Wl,--wrap=pthread_key_create`.
+extern "C" {
+    fn __real_pthread_key_create(
+        key: *mut libc::pthread_key_t,
+        destructor: Option<unsafe extern "C" fn(*mut libc::c_void)>,
+    ) -> libc::c_int;
+}
+
+#[unsafe(no_mangle)]
+unsafe extern "C" fn __wrap_pthread_key_create(
+    key: *mut libc::pthread_key_t,
+    _destructor: Option<unsafe extern "C" fn(*mut libc::c_void)>,
+) -> libc::c_int {
+    unsafe { __real_pthread_key_create(key, None) }
+}
