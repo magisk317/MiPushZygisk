@@ -1,6 +1,6 @@
 id=mipush_zygisk
 name=MiPush Zygisk
-version=v1.1.6
+version=v27.1.0
 # NOTE: version/versionCode MUST follow MiPushFramework gradle/libs.versions.toml
 # (versionName/versionCode). Bump together on every framework release bump.
 # Do NOT keep a separate sequence - it was forgotten before (stuck at 15 while framework reached 17).
